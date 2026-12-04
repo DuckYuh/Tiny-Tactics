@@ -13,6 +13,8 @@ namespace TinyTactics.UI
     /// </summary>
     public sealed class GameOverUIController : MonoBehaviour
     {
+        private static string pendingRestartSceneName;
+
         [Header("UI References")]
         [SerializeField] private GameObject gameOverPanel;
         [SerializeField] private TMP_Text resultTitle;
@@ -32,6 +34,13 @@ namespace TinyTactics.UI
 
         private bool hasShownResult;
         private bool isChangingScene;
+
+        public static bool TryConsumePendingRestart(out string sceneName)
+        {
+            sceneName = pendingRestartSceneName;
+            pendingRestartSceneName = null;
+            return !string.IsNullOrWhiteSpace(sceneName);
+        }
 
         private void Awake()
         {
@@ -101,12 +110,30 @@ namespace TinyTactics.UI
             if (isChangingScene)
                 return;
 
-            isChangingScene = true;
-            Time.timeScale = 1f;
-
-            // Tải lại scene gameplay hiện tại.
             Scene currentScene = SceneManager.GetActiveScene();
-            SceneManager.LoadScene(currentScene.name);
+
+            if (!Application.CanStreamedLevelBeLoaded(mainMenuSceneName))
+            {
+                Debug.LogError(
+                    $"[GameOverUI] Scene '{mainMenuSceneName}' " +
+                    "chưa được thêm vào Build Profiles."
+                );
+                return;
+            }
+
+            if (!Application.CanStreamedLevelBeLoaded(currentScene.name))
+            {
+                Debug.LogError(
+                    $"[GameOverUI] Scene '{currentScene.name}' " +
+                    "chưa được thêm vào Build Profiles."
+                );
+                return;
+            }
+
+            isChangingScene = true;
+            pendingRestartSceneName = currentScene.name;
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(mainMenuSceneName);
         }
 
         public void ReturnToMainMenu()

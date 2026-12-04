@@ -26,6 +26,24 @@ namespace TinyTactics.UI
         private void Start()
         {
             ShowPanels(false);
+
+            if (!GameOverUIController.TryConsumePendingRestart(
+                    out string restartSceneName))
+            {
+                return;
+            }
+
+            if (!Application.CanStreamedLevelBeLoaded(restartSceneName))
+            {
+                Debug.LogError(
+                    $"[MainMenu] Scene '{restartSceneName}' " +
+                    "chưa được thêm vào Build Profiles."
+                );
+                return;
+            }
+
+            isLoadingScene = true;
+            SceneManager.LoadScene(restartSceneName);
         }
 
         public void PlayPvE()

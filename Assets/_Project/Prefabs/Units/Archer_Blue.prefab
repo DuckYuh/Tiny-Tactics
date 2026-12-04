@@ -183,7 +183,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f65723aa6a621624c9188a4ef3da72d7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  _selectionIndicator: {fileID: 2000000000000001}
+  _selectionIndicator: {fileID: 2647702618608187273}
 --- !u!114 &2000000000000008
 MonoBehaviour:
   m_ObjectHideFlags: 0
