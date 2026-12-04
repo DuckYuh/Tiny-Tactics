@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using TinyTactics.Combat;
+using TinyTactics.Core;
 using TinyTactics.Units;
 using TinyTactics.Economy;
 using TinyTactics.Factions;
@@ -280,17 +282,15 @@ namespace TinyTactics.Buildings
 
             Vector3 spawnPos = GetSpawnPosition();
 
-            // 1. Spawn unit.
-            GameObject spawnedUnit = Instantiate(
-                unitData.UnitPrefab,
-                spawnPos,
-                Quaternion.identity
-            );
+            // 1. Lấy lính từ ObjectPoolManager (tái sử dụng nếu có sẵn trong Pool).
+            GameObject spawnedUnit = ObjectPoolManager.Instance != null
+                ? ObjectPoolManager.Instance.Spawn(unitData.UnitPrefab, spawnPos, Quaternion.identity)
+                : Instantiate(unitData.UnitPrefab, spawnPos, Quaternion.identity);
 
             if (spawnedUnit == null)
                 return false;
 
-            // 2. Gán gameplay faction.
+            // 2. Gán gameplay faction trước khi khởi tạo chỉ số.
             UnitFaction identity = spawnedUnit.GetComponent<UnitFaction>();
 
             if (identity == null)
@@ -300,13 +300,29 @@ namespace TinyTactics.Buildings
                     spawnedUnit
                 );
 
-                Destroy(spawnedUnit);
+                if (ObjectPoolManager.HasInstance)
+                    ObjectPoolManager.Instance.Despawn(spawnedUnit);
+                else
+                    Destroy(spawnedUnit);
+
                 return false;
             }
 
             identity.SetFaction(TeamFaction);
 
             spawnedUnit.name = $"{unitData.UnitName}_{spawnedUnit.GetInstanceID()}";
+
+            HealthSystem health = spawnedUnit.GetComponent<HealthSystem>();
+            if (health != null)
+            {
+                health.Initialize(unitData);
+            }
+
+            UnitCombatController combat = spawnedUnit.GetComponent<UnitCombatController>();
+            if (combat != null)
+            {
+                combat.Initialize(unitData);
+            }
 
             // 3. Di chuyển ra Rally Point.
             UnitController controller = spawnedUnit.GetComponent<UnitController>();

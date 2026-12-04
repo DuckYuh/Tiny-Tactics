@@ -1,3 +1,5 @@
 ﻿<Solution>
   <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="TinyTactics.Runtime.csproj" />
+  <Project Path="TinyTactics.Tests.csproj" />
 </Solution>

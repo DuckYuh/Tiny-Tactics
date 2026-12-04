@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using TinyTactics.Audio;
+using TinyTactics.Core;
 
 namespace TinyTactics.Combat
 {
@@ -8,7 +9,7 @@ namespace TinyTactics.Combat
     /// Quản lý mũi tên bay của Cung thủ (Archer) với quỹ đạo vòng cung nhẹ,
     /// tự xoay theo hướng vận tốc và xử lý an toàn khi mục tiêu chết giữa đường.
     /// </summary>
-    public class ArrowProjectile : MonoBehaviour
+    public class ArrowProjectile : MonoBehaviour, IPoolable
     {
         [Header("Trajectory Settings")]
         [SerializeField, Min(0.1f)] private float _speed = 12f;
@@ -157,7 +158,34 @@ namespace TinyTactics.Combat
                 return;
             }
 
+            if (ObjectPoolManager.HasInstance && ObjectPoolManager.Instance.TryDespawn(gameObject))
+            {
+                return;
+            }
+
             Destroy(gameObject);
+        }
+
+        public void OnSpawnFromPool()
+        {
+            _isLaunched = false;
+            _elapsedTime = 0f;
+            _flightDuration = 0f;
+            _arcPeakHeight = 0f;
+            _target = null;
+            _targetMono = null;
+            _shooter = null;
+            _damage = 0;
+            transform.rotation = Quaternion.identity;
+        }
+
+        public void OnReturnToPool()
+        {
+            _isLaunched = false;
+            _target = null;
+            _targetMono = null;
+            _shooter = null;
+            _damage = 0;
         }
     }
 }

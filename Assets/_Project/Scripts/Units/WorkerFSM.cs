@@ -2,6 +2,7 @@ using UnityEngine;
 using TinyTactics.Economy;
 using TinyTactics.Buildings;
 using TinyTactics.Combat;
+using TinyTactics.Core;
 using TinyTactics.Factions;
 using System;
 using TinyTactics.Animation;
@@ -20,7 +21,7 @@ namespace TinyTactics.Units
     }
 
     [RequireComponent(typeof(UnitController))]
-    public class WorkerFSM : MonoBehaviour
+    public class WorkerFSM : MonoBehaviour, IPoolable
     {
         [Header("References")]
         private UnitController unitController;
@@ -426,6 +427,35 @@ namespace TinyTactics.Units
             {
                 // Không còn mỏ nào quanh đây
                 ChangeState(WorkerState.Idle);
+            }
+        }
+
+        public void OnSpawnFromPool()
+        {
+            enabled = true;
+            currentState = WorkerState.Idle;
+            heldAmount = 0;
+            gatherTimer = 0f;
+            targetResource = null;
+            targetCastle = null;
+
+            if (unitAnimation != null)
+            {
+                unitAnimation.StopHarvest();
+            }
+        }
+
+        public void OnReturnToPool()
+        {
+            targetResource = null;
+            targetCastle = null;
+            heldAmount = 0;
+            gatherTimer = 0f;
+            currentState = WorkerState.Idle;
+
+            if (unitAnimation != null)
+            {
+                unitAnimation.StopHarvest();
             }
         }
     }
