@@ -3,6 +3,7 @@ using System.Collections;
 using UnityEngine;
 using TinyTactics.Animation;
 using TinyTactics.Buildings;
+using TinyTactics.Core;
 using TinyTactics.Factions;
 using TinyTactics.Units;
 
@@ -12,7 +13,7 @@ namespace TinyTactics.Combat
     /// Quản lý máu, giáp, hồi phục và vòng đời chết cho tất cả các Unit.
     /// Hỗ trợ khởi tạo lại khi tái sử dụng từ Object Pool.
     /// </summary>
-    public class HealthSystem : MonoBehaviour, IDamageable
+    public class HealthSystem : MonoBehaviour, IDamageable, IPoolable
     {
         [Header("Unit Data")]
         [SerializeField] private UnitDataSO _unitData;
@@ -309,7 +310,26 @@ namespace TinyTactics.Combat
                 return;
             }
 
+            if (ObjectPoolManager.HasInstance && ObjectPoolManager.Instance.TryDespawn(gameObject))
+            {
+                return;
+            }
+
             Destroy(gameObject);
+        }
+
+        public void OnSpawnFromPool()
+        {
+            Initialize(_unitData);
+        }
+
+        public void OnReturnToPool()
+        {
+            if (_deathCoroutine != null)
+            {
+                StopCoroutine(_deathCoroutine);
+                _deathCoroutine = null;
+            }
         }
     }
 }

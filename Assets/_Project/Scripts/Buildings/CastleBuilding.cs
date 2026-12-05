@@ -2,6 +2,7 @@
 using UnityEngine;
 using System;
 using System.Collections.Generic;
+using TinyTactics.Combat;
 using TinyTactics.Core;
 using TinyTactics.Units;
 using TinyTactics.Economy;
@@ -168,18 +169,22 @@ namespace TinyTactics.Buildings
                 Vector3 spawnPosition =
                     center + offsets[i % offsets.Length];
 
-                GameObject pawn = Instantiate(
-                    pawnData.UnitPrefab,
-                    spawnPosition,
-                    Quaternion.identity
-                );
+                GameObject pawn = ObjectPoolManager.Instance != null
+                    ? ObjectPoolManager.Instance.Spawn(pawnData.UnitPrefab, spawnPosition, Quaternion.identity)
+                    : Instantiate(pawnData.UnitPrefab, spawnPosition, Quaternion.identity);
 
                 if (pawn == null)
                     continue;
 
-                // Gán gameplay faction trước khi cấu hình visual.
+                // Gán gameplay faction trước khi khởi tạo chỉ số và cấu hình visual.
                 if (!ConfigurePawnIdentity(pawn))
                     continue;
+
+                HealthSystem pawnHealth = pawn.GetComponent<HealthSystem>();
+                if (pawnHealth != null)
+                {
+                    pawnHealth.Initialize(pawnData);
+                }
 
                 // Cấu hình Animator và Minimap.
                 ConfigurePawnFaction(pawn);
@@ -490,14 +495,18 @@ namespace TinyTactics.Buildings
                 0f
             );
 
-            GameObject pawn = Instantiate(
-                pawnData.UnitPrefab,
-                spawnPosition,
-                Quaternion.identity
-            );
+            GameObject pawn = ObjectPoolManager.Instance != null
+                ? ObjectPoolManager.Instance.Spawn(pawnData.UnitPrefab, spawnPosition, Quaternion.identity)
+                : Instantiate(pawnData.UnitPrefab, spawnPosition, Quaternion.identity);
 
             if (pawn != null && ConfigurePawnIdentity(pawn))
             {
+                HealthSystem pawnHealth = pawn.GetComponent<HealthSystem>();
+                if (pawnHealth != null)
+                {
+                    pawnHealth.Initialize(pawnData);
+                }
+
                 ConfigurePawnFaction(pawn);
 
                 OnAnyPawnSpawned?.Invoke(this, pawn);

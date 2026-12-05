@@ -1,5 +1,6 @@
 using UnityEngine;
 using TinyTactics.Animation;
+using TinyTactics.Core;
 using TinyTactics.Factions;
 using TinyTactics.Units;
 
@@ -19,7 +20,7 @@ namespace TinyTactics.Combat
     /// </summary>
     [RequireComponent(typeof(UnitController))]
     [RequireComponent(typeof(HealthSystem))]
-    public class UnitCombatController : MonoBehaviour
+    public class UnitCombatController : MonoBehaviour, IPoolable
     {
         [Header("Data & Scanning")]
         [SerializeField] private UnitDataSO _unitData;
@@ -363,18 +364,40 @@ namespace TinyTactics.Combat
             }
 
             Vector3 spawnPos = _firePoint != null ? _firePoint.position : transform.position;
-            GameObject projectileObj = Instantiate(_projectilePrefab, spawnPos, Quaternion.identity);
-            ArrowProjectile arrow = projectileObj.GetComponent<ArrowProjectile>();
+            GameObject projectileObj = ObjectPoolManager.Instance != null
+                ? ObjectPoolManager.Instance.Spawn(_projectilePrefab, spawnPos, Quaternion.identity)
+                : Instantiate(_projectilePrefab, spawnPos, Quaternion.identity);
+
+            ArrowProjectile arrow = projectileObj != null ? projectileObj.GetComponent<ArrowProjectile>() : null;
 
             if (arrow != null)
             {
                 arrow.Launch(spawnPos, _currentTarget, damage, gameObject);
             }
-            else
+            else if (projectileObj != null)
             {
                 Debug.LogWarning($"[UnitCombatController] Prefab {_projectilePrefab.name} thiếu component ArrowProjectile.", projectileObj);
                 Destroy(projectileObj);
             }
+        }
+
+        public void OnSpawnFromPool()
+        {
+            _orderMode = CombatOrderMode.IdleDefend;
+            _currentTarget = null;
+            _attackMoveDestination = Vector3.zero;
+            _scanTimer = UnityEngine.Random.Range(0f, _scanInterval);
+            _attackCooldownTimer = 0f;
+            _chaseRepathTimer = 0f;
+            _isPausedForCombat = false;
+            SyncStatsFromData();
+        }
+
+        public void OnReturnToPool()
+        {
+            _currentTarget = null;
+            _isPausedForCombat = false;
+            _orderMode = CombatOrderMode.IdleDefend;
         }
 
         protected virtual IDamageable FindNearestValidTarget()

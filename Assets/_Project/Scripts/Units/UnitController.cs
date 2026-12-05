@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using TinyTactics.Pathfinding;
 using TinyTactics.Animation;
+using TinyTactics.Core;
 
 namespace TinyTactics.Units
 {
@@ -10,7 +11,7 @@ namespace TinyTactics.Units
     /// Tích hợp trực tiếp với thuật toán A* Pathfinding và hỗ trợ làm mượt đường đi (Path Smoothing).
     /// </summary>
     [RequireComponent(typeof(CircleCollider2D))]
-    public class UnitController : MonoBehaviour
+    public class UnitController : MonoBehaviour, IPoolable
     {
         [Header("Movement Settings")]
         [Tooltip("Tốc độ di chuyển cơ sở của đơn vị")]
@@ -281,6 +282,22 @@ namespace TinyTactics.Units
         /// Alias chuẩn hóa để UnitCombatController dừng quân khi vào tầm đánh.
         /// </summary>
         public void StopMovement()
+        {
+            Stop();
+        }
+
+        public void OnSpawnFromPool()
+        {
+            enabled = true;
+            Stop();
+
+            if (spriteRenderer != null)
+            {
+                spriteRenderer.flipX = false;
+            }
+        }
+
+        public void OnReturnToPool()
         {
             Stop();
         }
