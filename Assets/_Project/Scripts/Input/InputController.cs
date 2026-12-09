@@ -7,9 +7,11 @@ using TinyTactics.Combat;
 using TinyTactics.Input;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using TinyTactics.Economy;
 using TinyTactics.Units;
+using AoEMini.Input;
 
 namespace AoEMini.Input
 {
@@ -47,6 +49,12 @@ namespace AoEMini.Input
 
         public static event Action<bool> OnAttackMoveModeChanged;
 
+        /// <summary>
+        /// Vector di chuyển camera từ bàn phím WASD.
+        /// Giá trị nằm trong khoảng -1 đến 1 trên mỗi trục.
+        /// </summary>
+        public Vector2 CameraMoveInput { get; private set; }
+
         private GameInputActions _input;
 
         private Vector2 _selectionStart;
@@ -66,6 +74,9 @@ namespace AoEMini.Input
                 _mainCamera = Camera.main;
 
             _input = new GameInputActions();
+
+            // Nạp cấu hình phím trước khi bật Input Actions.
+            TinyTactics.Input.InputBindingManager.Load(_input.asset);
 
             // Selection box is optional.
             // If assigned, make sure it is hidden when the game starts.
@@ -98,6 +109,9 @@ namespace AoEMini.Input
             // Combat
             _input.Player.AttackMove.performed += OnAttackMove;
             RTSInputMode.OnInputModeChanged += HandleInputModeChanged;
+
+            _input.Player.CameraMove.performed += OnCameraMove;
+            _input.Player.CameraMove.canceled += OnCameraMove;
         }
 
         private void OnDisable()
@@ -133,6 +147,11 @@ namespace AoEMini.Input
             ApplyAttackMoveCursor(false);
 
             _input.Disable();
+
+            CameraMoveInput = Vector2.zero;
+
+            _input.Player.CameraMove.performed -= OnCameraMove;
+            _input.Player.CameraMove.canceled -= OnCameraMove;
         }
 
         private void Update()
@@ -660,6 +679,11 @@ namespace AoEMini.Input
             Vector3 worldPosition = _mainCamera.ScreenToWorldPoint(screenPoint);
             worldPosition.z = 0f;
             return worldPosition;
+        }
+
+        private void OnCameraMove(UnityEngine.InputSystem.InputAction.CallbackContext context)
+        {
+            CameraMoveInput = context.ReadValue<Vector2>();
         }
     }
 }

@@ -1,6 +1,7 @@
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using AoEMini.Input;
 
 namespace TinyTactics.CameraSystem
 {
@@ -39,12 +40,17 @@ namespace TinyTactics.CameraSystem
 
         private Camera _camera;
 
+        private InputController _inputController;
+
         public Camera MainCamera => _camera;
         public Rect MapBounds => mapBounds;
 
         private void Awake()
         {
             _camera = GetComponent<Camera>();
+
+            // Lấy InputController trong scene.
+            _inputController = FindFirstObjectByType<InputController>();
 
             // RTS camera nên dùng Orthographic.
             _camera.orthographic = true;
@@ -62,7 +68,7 @@ namespace TinyTactics.CameraSystem
 
         private void LateUpdate()
         {
-            HandleEdgeScrolling();
+            HandleCameraMovement();
             HandleZoom();
 
             ClampCameraPosition();
@@ -105,54 +111,51 @@ namespace TinyTactics.CameraSystem
         }
 
         /// <summary>
-        /// Di chuyển camera khi chuột nằm gần mép màn hình.
+        /// Di chuyển camera bằng WASD và Edge Scrolling.
+        /// Kết hợp hai nguồn input thành một vector duy nhất.
         /// </summary>
-        private void HandleEdgeScrolling()
+        private void HandleCameraMovement()
         {
-            if (Mouse.current == null)
-                return;
+            Vector2 direction = Vector2.zero;
 
-            // Không scroll camera khi người chơi đang tương tác với UI.
-            if (EventSystem.current != null &&
-                EventSystem.current.IsPointerOverGameObject())
+            // 1. Nhận input từ bàn phím WASD.
+            if (_inputController != null)
             {
-                return;
+                direction += _inputController.CameraMoveInput;
             }
 
-            Vector2 mousePosition = Mouse.current.position.ReadValue();
+            // 2. Nhận input từ Edge Scrolling.
+            bool isPointerOverUI =
+                EventSystem.current != null &&
+                EventSystem.current.IsPointerOverGameObject();
 
-            Vector3 direction = Vector3.zero;
+            if (!isPointerOverUI && Mouse.current != null)
+            {
+                Vector2 mousePosition =
+                    Mouse.current.position.ReadValue();
 
-            // Left
-            if (mousePosition.x <= edgeSize)
-            {
-                direction.x -= 1f;
-            }
-            // Right
-            else if (mousePosition.x >= Screen.width - edgeSize)
-            {
-                direction.x += 1f;
-            }
+                // Left / Right
+                if (mousePosition.x <= edgeSize)
+                    direction.x -= 1f;
+                else if (mousePosition.x >= Screen.width - edgeSize)
+                    direction.x += 1f;
 
-            // Bottom
-            if (mousePosition.y <= edgeSize)
-            {
-                direction.y -= 1f;
-            }
-            // Top
-            else if (mousePosition.y >= Screen.height - edgeSize)
-            {
-                direction.y += 1f;
+                // Bottom / Top
+                if (mousePosition.y <= edgeSize)
+                    direction.y -= 1f;
+                else if (mousePosition.y >= Screen.height - edgeSize)
+                    direction.y += 1f;
             }
 
-            if (direction.sqrMagnitude <= 0f)
-                return;
+            // 3. Chuẩn hóa để tốc độ chéo không nhanh hơn.
+            if (direction.sqrMagnitude > 1f)
+            {
+                direction.Normalize();
+            }
 
-            // Normalize để di chuyển chéo không nhanh hơn
-            // di chuyển ngang/dọc.
-            direction.Normalize();
-
-            transform.position += direction * moveSpeed * Time.deltaTime;
+            // 4. Di chuyển camera.
+            transform.position +=
+                (Vector3)(direction * moveSpeed * Time.deltaTime);
         }
 
         /// <summary>
