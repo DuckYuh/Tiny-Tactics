@@ -55,6 +55,13 @@ namespace TinyTactics.Units
 
             for (int i = 0; i < unitCount; i++)
             {
+                // Nếu là nông dân đang khai thác/về kho -> hủy lệnh làm việc hiện tại để di chuyển ngay
+                WorkerFSM worker = activeUnits[i].GetComponent<WorkerFSM>();
+                if (worker != null)
+                {
+                    worker.CancelCurrentTask();
+                }
+
                 UnitCombatController combat = activeUnits[i].GetComponent<UnitCombatController>();
                 if (combat != null)
                 {
@@ -84,6 +91,12 @@ namespace TinyTactics.Units
 
             for (int i = 0; i < unitCount; i++)
             {
+                WorkerFSM worker = activeUnits[i].GetComponent<WorkerFSM>();
+                if (worker != null)
+                {
+                    worker.CancelCurrentTask();
+                }
+
                 UnitCombatController combat = activeUnits[i].GetComponent<UnitCombatController>();
                 if (combat != null)
                 {
