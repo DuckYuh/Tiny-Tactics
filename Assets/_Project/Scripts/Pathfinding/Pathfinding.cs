@@ -1,51 +1,64 @@
 using System.Collections.Generic;
 using UnityEngine;
+using TinyTactics.FogOfWar;
 
 namespace TinyTactics.Pathfinding
 {
     /// <summary>
-    /// Chứa logic cốt lõi của thuật toán A* (A-Star) tìm đường đi ngắn nhất tránh vật cản trên 8 hướng.
+    /// Pure C# Service xử lý thuật toán tìm đường A* 8 hướng trên Grid 2D.
+    /// - Click vào ô đi được (sáng/xám): tìm đường vòng đầy đủ (qua cầu, hẻm núi...).
+    /// - Click vào ô không đi được (sáng/xám) hoặc vùng tối: tiến thẳng tới sát mép vật cản phía trước và dừng đứng nhìn.
     /// </summary>
     public class Pathfinding
     {
-        // Hệ số chi phí dựa trên công thức Octile Distance
         private const int MOVE_STRAIGHT_COST = 10;
         private const int MOVE_DIAGONAL_COST = 14;
+        private const int MAX_LOCAL_DETOUR_COST = 25;
+        private const float MAX_LATERAL_DEVIATION_CELLS = 2.2f;
 
-        /// <summary>
-        /// Hàm trả về mảng danh sách các toạ độ Waypoint nếu tìm được đường, ngược lại trả về null.
-        /// </summary>
-        
         private static int globalRunId = 0;
 
         public List<Vector3> FindPath(Vector3 startWorldPos, Vector3 targetWorldPos)
         {
-            PathfindingGrid grid = PathfindingGrid.Instance;
-            PathNode startNode = grid.GetNodeFromWorldPosition(startWorldPos);
-            PathNode targetNode = grid.GetNodeFromWorldPosition(targetWorldPos);
+            return FindPath(startWorldPos, targetWorldPos, false);
+        }
 
-            if (startNode == null || targetNode == null)
+        public List<Vector3> FindPath(Vector3 startWorldPos, Vector3 targetWorldPos, bool respectFogOfWar)
+        {
+            PathfindingGrid grid = PathfindingGrid.Instance;
+            if (grid == null)
             {
                 return null;
             }
 
-            // Nếu đích đến rơi vào vật cản, tự động tìm ô trống gần nhất thay thế
-            if (!targetNode.isWalkable)
+            Vector3 clampedTargetPos = grid.ClampToGridWorldPosition(startWorldPos, targetWorldPos);
+
+            PathNode startNode = grid.GetNodeFromWorldPosition(startWorldPos);
+            PathNode rawTargetNode = grid.GetNodeFromWorldPosition(clampedTargetPos);
+
+            if (startNode == null || rawTargetNode == null)
             {
-                targetNode = grid.GetNearestWalkableNode(targetNode);
+                return null;
+            }
+
+            bool wasRawTargetBlocked = !grid.IsNodeWalkableWithFog(rawTargetNode, respectFogOfWar);
+            PathNode targetNode = rawTargetNode;
+
+            if (wasRawTargetBlocked)
+            {
+                // Dò ngược trên tia từ điểm click về phía đơn vị để lấy đúng mép bờ nước/vách núi phía trước
+                targetNode = grid.FindWalkableNodeBeforeObstacle(startWorldPos, clampedTargetPos, respectFogOfWar);
                 if (targetNode == null)
                 {
-                    return null; // Bị bọc kín hoàn toàn không có ô trống nào xung quanh
+                    return null;
                 }
             }
 
-            // Nếu đơn vị đã đứng ngay tại ô đích
             if (startNode == targetNode)
             {
-                return new List<Vector3> { targetNode.worldPosition };
+                return new List<Vector3>();
             }
 
-            // Tăng runId, không cần for loop qua gridWidth * gridHeight nữa!
             globalRunId++;
             int currentRunId = globalRunId;
 
@@ -56,6 +69,24 @@ namespace TinyTactics.Pathfinding
             startNode.gCost = 0;
             startNode.hCost = CalculateDistanceCost(startNode, targetNode);
 
+            PathNode closestNodeToTarget = startNode;
+            int lowestHCost = startNode.hCost;
+
+            bool isTargetUnexplored = respectFogOfWar &&
+                                      FogOfWarManager.Instance != null &&
+                                      FogOfWarManager.Instance.IsInitialized &&
+                                      !FogOfWarManager.Instance.IsPositionExplored(rawTargetNode.worldPosition);
+
+            // Chỉ giới hạn đường vòng khi đích nằm trong sương mù chưa mở hoặc người chơi click thẳng vào vật cản
+            bool limitDetour = isTargetUnexplored || wasRawTargetBlocked;
+            int maxAllowedFCost = limitDetour
+                ? startNode.hCost + MAX_LOCAL_DETOUR_COST
+                : int.MaxValue;
+
+            float maxLateralWorldDist = MAX_LATERAL_DEVIATION_CELLS * grid.CellSize;
+            Vector2 lineStart = startNode.worldPosition;
+            Vector2 lineEnd = targetNode.worldPosition;
+
             while (openList.Count > 0)
             {
                 PathNode currentNode = GetLowestFCostNode(openList);
@@ -65,15 +96,23 @@ namespace TinyTactics.Pathfinding
                     return RetracePath(startNode, targetNode);
                 }
 
+                if (currentNode.hCost < lowestHCost)
+                {
+                    lowestHCost = currentNode.hCost;
+                    closestNodeToTarget = currentNode;
+                }
+
                 openList.Remove(currentNode);
                 closedSet.Add(currentNode);
 
-                foreach (PathNode neighborNode in GetNeighborList(currentNode))
+                foreach (PathNode neighborNode in GetNeighborList(grid, currentNode))
                 {
                     if (closedSet.Contains(neighborNode))
+                    {
                         continue;
+                    }
 
-                    if (!neighborNode.isWalkable)
+                    if (!grid.IsNodeWalkableWithFog(neighborNode, respectFogOfWar))
                     {
                         closedSet.Add(neighborNode);
                         continue;
@@ -81,21 +120,36 @@ namespace TinyTactics.Pathfinding
 
                     if (IsDiagonal(currentNode, neighborNode))
                     {
-                        if (!CanMoveDiagonally(currentNode, neighborNode))
+                        if (!CanMoveDiagonally(grid, currentNode, neighborNode, respectFogOfWar))
                         {
                             continue;
                         }
                     }
 
-                    // Reset thông số cho neighbor nếu đây là lần đầu node được chạm tới ở lượt này
+                    if (limitDetour)
+                    {
+                        float lateralDist = DistanceToSegment(neighborNode.worldPosition, lineStart, lineEnd);
+                        if (lateralDist > maxLateralWorldDist)
+                        {
+                            continue;
+                        }
+                    }
+
                     neighborNode.ResetIfNewRun(currentRunId);
 
                     int tentativeGCost = currentNode.gCost + CalculateDistanceCost(currentNode, neighborNode);
+                    int neighborHCost = CalculateDistanceCost(neighborNode, targetNode);
+
+                    if (tentativeGCost + neighborHCost > maxAllowedFCost)
+                    {
+                        continue;
+                    }
+
                     if (tentativeGCost < neighborNode.gCost)
                     {
                         neighborNode.parent = currentNode;
                         neighborNode.gCost = tentativeGCost;
-                        neighborNode.hCost = CalculateDistanceCost(neighborNode, targetNode);
+                        neighborNode.hCost = neighborHCost;
 
                         if (!openList.Contains(neighborNode))
                         {
@@ -105,24 +159,83 @@ namespace TinyTactics.Pathfinding
                 }
             }
 
+            if (closestNodeToTarget != null && closestNodeToTarget != startNode)
+            {
+                return RetracePath(startNode, closestNodeToTarget);
+            }
+
             return null;
         }
 
-        private List<PathNode> GetNeighborList(PathNode currentNode)
+        private float DistanceToSegment(Vector2 point, Vector2 segStart, Vector2 segEnd)
         {
-            List<PathNode> neighborList = new List<PathNode>();
-            PathfindingGrid grid = PathfindingGrid.Instance;
+            Vector2 seg = segEnd - segStart;
+            float segLengthSqr = seg.sqrMagnitude;
+            if (segLengthSqr < 0.0001f)
+            {
+                return Vector2.Distance(point, segStart);
+            }
+
+            float t = Mathf.Clamp01(Vector2.Dot(point - segStart, seg) / segLengthSqr);
+            Vector2 projection = segStart + t * seg;
+            return Vector2.Distance(point, projection);
+        }
+
+        private List<Vector3> RetracePath(PathNode startNode, PathNode endNode)
+        {
+            List<Vector3> path = new List<Vector3>();
+            PathNode currentNode = endNode;
+
+            while (currentNode != startNode && currentNode != null)
+            {
+                path.Add(currentNode.worldPosition);
+                currentNode = currentNode.parent;
+            }
+
+            path.Reverse();
+            return path;
+        }
+
+        private int CalculateDistanceCost(PathNode a, PathNode b)
+        {
+            int xDistance = Mathf.Abs(a.x - b.x);
+            int yDistance = Mathf.Abs(a.y - b.y);
+            int remaining = Mathf.Abs(xDistance - yDistance);
+            return MOVE_DIAGONAL_COST * Mathf.Min(xDistance, yDistance) + MOVE_STRAIGHT_COST * remaining;
+        }
+
+        private PathNode GetLowestFCostNode(List<PathNode> pathNodeList)
+        {
+            PathNode lowestFCostNode = pathNodeList[0];
+            for (int i = 1; i < pathNodeList.Count; i++)
+            {
+                PathNode candidate = pathNodeList[i];
+                if (candidate.fCost < lowestFCostNode.fCost ||
+                   (candidate.fCost == lowestFCostNode.fCost && candidate.hCost < lowestFCostNode.hCost))
+                {
+                    lowestFCostNode = candidate;
+                }
+            }
+            return lowestFCostNode;
+        }
+
+        private List<PathNode> GetNeighborList(PathfindingGrid grid, PathNode currentNode)
+        {
+            List<PathNode> neighborList = new List<PathNode>(8);
 
             for (int x = -1; x <= 1; x++)
             {
                 for (int y = -1; y <= 1; y++)
                 {
-                    if (x == 0 && y == 0) continue; // Bỏ qua ô hiện tại ở tâm
-                    
-                    PathNode neighborNode = grid.GetNode(currentNode.x + x, currentNode.y + y);
-                    if (neighborNode != null)
+                    if (x == 0 && y == 0)
                     {
-                        neighborList.Add(neighborNode);
+                        continue;
+                    }
+
+                    PathNode neighbor = grid.GetNode(currentNode.x + x, currentNode.y + y);
+                    if (neighbor != null)
+                    {
+                        neighborList.Add(neighbor);
                     }
                 }
             }
@@ -130,68 +243,18 @@ namespace TinyTactics.Pathfinding
             return neighborList;
         }
 
-        // Kiểm tra xem nước đi sang ô hàng xóm có phải là đi chéo không
-        private bool IsDiagonal(PathNode current, PathNode neighbor)
+        private bool IsDiagonal(PathNode a, PathNode b)
         {
-            return current.x != neighbor.x && current.y != neighbor.y;
+            return a.x != b.x && a.y != b.y;
         }
 
-        // Logic chống cắt góc: Nếu đi chéo, yêu cầu 2 ô kề cạnh thẳng phải không bị block
-        private bool CanMoveDiagonally(PathNode current, PathNode neighbor)
+        private bool CanMoveDiagonally(PathfindingGrid grid, PathNode currentNode, PathNode targetNeighbor, bool respectFogOfWar)
         {
-            PathfindingGrid grid = PathfindingGrid.Instance;
-            PathNode adjacent1 = grid.GetNode(current.x, neighbor.y);
-            PathNode adjacent2 = grid.GetNode(neighbor.x, current.y);
+            PathNode horizontalNode = grid.GetNode(targetNeighbor.x, currentNode.y);
+            PathNode verticalNode = grid.GetNode(currentNode.x, targetNeighbor.y);
 
-            bool isAdj1Walkable = adjacent1 != null && adjacent1.isWalkable;
-            bool isAdj2Walkable = adjacent2 != null && adjacent2.isWalkable;
-
-            return isAdj1Walkable && isAdj2Walkable;
-        }
-
-        // Dò ngược lại danh sách đường đi bằng thuộc tính parent
-        private List<Vector3> RetracePath(PathNode startNode, PathNode endNode)
-        {
-            List<Vector3> path = new List<Vector3>();
-            PathNode currentNode = endNode;
-
-            while (currentNode != startNode)
-            {
-                // node.worldPosition đã là tâm của Grid Cell từ khi khởi tạo trong PathfindingGrid
-                path.Add(currentNode.worldPosition);
-                
-                currentNode = currentNode.parent;
-            }
-            
-            // Đảo ngược mảng vì chúng ta đang lội từ target về start
-            path.Reverse();
-            return path;
-        }
-
-        // Công thức Heuristic Octile Distance cho Grid 8 hướng
-        private int CalculateDistanceCost(PathNode a, PathNode b)
-        {
-            int xDistance = Mathf.Abs(a.x - b.x);
-            int yDistance = Mathf.Abs(a.y - b.y);
-            int remaining = Mathf.Abs(xDistance - yDistance);
-            
-            return MOVE_DIAGONAL_COST * Mathf.Min(xDistance, yDistance) + MOVE_STRAIGHT_COST * remaining;
-        }
-
-        // Tìm kiếm tuyến tính cơ bản để lấy Node rẻ nhất. 
-        // LƯU Ý: Với game có nhiều quân, cần thay thế hàm này bằng cấu trúc Binary Min-Heap (Priority Queue) để đạt độ phức tạp O(logN).
-        private PathNode GetLowestFCostNode(List<PathNode> pathNodeList)
-        {
-            PathNode lowestFCostNode = pathNodeList[0];
-            for (int i = 1; i < pathNodeList.Count; i++)
-            {
-                if (pathNodeList[i].fCost < lowestFCostNode.fCost || 
-                   (pathNodeList[i].fCost == lowestFCostNode.fCost && pathNodeList[i].hCost < lowestFCostNode.hCost))
-                {
-                    lowestFCostNode = pathNodeList[i];
-                }
-            }
-            return lowestFCostNode;
+            return grid.IsNodeWalkableWithFog(horizontalNode, respectFogOfWar) &&
+                   grid.IsNodeWalkableWithFog(verticalNode, respectFogOfWar);
         }
     }
 }

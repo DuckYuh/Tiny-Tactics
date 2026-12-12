@@ -30,8 +30,8 @@ namespace TinyTactics.Units
         [Tooltip("Sức chứa tài nguyên tối đa trong túi")]
         [SerializeField] private int backpackCapacity = 10;
 
-        [Tooltip("Khoảng cách tương tác với tài nguyên và nhà")]
-        [SerializeField] private float interactionRange = 1.0f;
+        [Tooltip("Khoảng cách từ chân nông dân tới mép ngoài của cây/mỏ/Lâu đài (nên để 0.45)")]
+        [SerializeField] private float interactionRange = 0.45f;
 
         [Tooltip("Bán kính tìm kiếm tài nguyên mới nếu tài nguyên cũ cạn kiệt")]
         [SerializeField] private float scanRadius = 15f;
@@ -41,15 +41,10 @@ namespace TinyTactics.Units
         [SerializeField] private ResourceType heldType;
         [SerializeField] private int heldAmount = 0;
 
-        // Cache state
         private ResourceDeposit targetResource;
         private CastleDepositArea targetCastle;
         private float gatherTimer = 0f;
 
-        /// <summary>
-        /// Sự kiện toàn cục được phát khi nông dân
-        /// thực sự thu thập được tài nguyên.
-        /// </summary>
         public static event Action<ResourceType, Vector3> OnAnyResourceHarvested;
 
         private UnitAnimationController unitAnimation;
@@ -110,57 +105,76 @@ namespace TinyTactics.Units
                     HandleDepositingState();
                     break;
                 case WorkerState.MovingToBuild:
-                    // TODO: Logic di chuyển đến công trình
                     break;
                 case WorkerState.Building:
-                    // TODO: Logic thi công
                     break;
             }
         }
 
-        /// <summary>
-        /// Chuyển ResourceType sang Animator HarvestType.
-        /// </summary>
         private int GetHarvestAnimationType(ResourceType type)
         {
             switch (type)
             {
                 case ResourceType.Wood:
                     return 1;
-
                 case ResourceType.Gold:
                     return 2;
-
                 case ResourceType.Meat:
                     return 3;
-
                 default:
                     return 0;
             }
         }
 
-        /// <summary>
-        /// Gọi hàm này từ RTSUnitManager (hoặc chuột) để gán lệnh lấy tài nguyên.
-        /// </summary>
         public void AssignToResource(ResourceDeposit resource)
         {
             if (resource == null) return;
 
+            if (heldAmount > 0 && heldType != resource.resourceType)
+            {
+                heldAmount = 0;
+            }
+
             targetResource = resource;
-            heldType = targetResource.resourceType; // Ghi nhớ loại tài nguyên cần lấy
-            ChangeState(WorkerState.MovingToResource);
+            targetCastle = null;
+            gatherTimer = 0f;
+            heldType = targetResource.resourceType;
+
+            if (currentState == WorkerState.MovingToResource)
+            {
+                unitController.MoveTo(GetApproachPoint(targetResource));
+            }
+            else
+            {
+                ChangeState(WorkerState.MovingToResource);
+            }
         }
 
+        public void CancelCurrentTask(bool stopMovement = false)
+        {
+            targetResource = null;
+            targetCastle = null;
+            gatherTimer = 0f;
+            currentState = WorkerState.Idle;
+
+            if (unitAnimation != null)
+            {
+                unitAnimation.StopHarvest();
+            }
+
+            if (stopMovement && unitController != null)
+            {
+                unitController.Stop();
+            }
+        }
 
         private void ChangeState(WorkerState newState)
         {
-            // Không xử lý lại nếu trạng thái không thay đổi.
             if (currentState == newState)
                 return;
 
             currentState = newState;
 
-            // Ngừng animation khai thác khi rời Harvesting.
             if (newState != WorkerState.Harvesting &&
                 unitAnimation != null)
             {
@@ -172,9 +186,7 @@ namespace TinyTactics.Units
                 case WorkerState.MovingToResource:
                     if (targetResource != null)
                     {
-                        unitController.MoveTo(
-                            targetResource.transform.position
-                        );
+                        unitController.MoveTo(GetApproachPoint(targetResource));
                     }
                     break;
 
@@ -183,16 +195,11 @@ namespace TinyTactics.Units
 
                     if (targetCastle != null)
                     {
-                        unitController.MoveTo(
-                            targetCastle.GetDropOffPosition()
-                        );
+                        unitController.MoveTo(GetApproachPoint(targetCastle));
                     }
                     else
                     {
-                        Debug.LogWarning(
-                            "Không tìm thấy Castle! Pawn sẽ đứng yên."
-                        );
-
+                        Debug.LogWarning("Không tìm thấy Castle! Pawn sẽ đứng yên.");
                         ChangeState(WorkerState.Idle);
                     }
                     break;
@@ -202,59 +209,57 @@ namespace TinyTactics.Units
                     break;
 
                 case WorkerState.Harvesting:
-                    // Ngừng di chuyển trước khi khai thác.
                     unitController.Stop();
+
+                    if (targetResource != null)
+                    {
+                        unitController.FacePosition(targetResource.transform.position);
+                    }
 
                     if (unitAnimation != null &&
                         targetResource != null)
                     {
-                        int animationType =
-                            GetHarvestAnimationType(
-                                targetResource.resourceType
-                            );
-
+                        int animationType = GetHarvestAnimationType(targetResource.resourceType);
                         unitAnimation.SetHarvestType(animationType);
                     }
                     break;
 
                 case WorkerState.Depositing:
                     unitController.Stop();
+                    if (targetCastle != null)
+                    {
+                        unitController.FacePosition(targetCastle.transform.position);
+                    }
                     break;
 
                 case WorkerState.MovingToBuild:
                 case WorkerState.Building:
-                    // Sẽ tích hợp animation xây dựng sau.
                     break;
             }
         }
 
-
         private void HandleIdleState()
         {
-            // Nông dân đứng yên, chờ lệnh.
         }
 
         private void HandleMovingToResourceState()
         {
-            // Xử lý Target Null: Mỏ cạn hoặc cây bị chặt trong lúc đang đi
             if (targetResource == null)
             {
                 FindAlternativeResource();
                 return;
             }
 
-            float distance = Vector2.Distance(transform.position, targetResource.transform.position);
+            float distance = GetSurfaceDistance(targetResource);
 
-            // Đã tới gần đủ tầm tương tác
             if (distance <= interactionRange)
             {
                 gatherTimer = 0f;
                 ChangeState(WorkerState.Harvesting);
             }
-            else
+            else if (!unitController.IsMoving)
             {
-                // Có thể cập nhật lại đường đi nếu resource (đàn cừu) di chuyển
-                // Nhưng hiện tại để đơn giản thì unitController.MoveTo() ở ChangeState là đủ
+                unitController.MoveTo(GetApproachPoint(targetResource));
             }
         }
 
@@ -262,7 +267,6 @@ namespace TinyTactics.Units
         {
             if (targetResource == null)
             {
-                // Cây bị chặt hoặc mỏ vàng hết trong lúc đang khai thác dở
                 if (heldAmount > 0)
                 {
                     ChangeState(WorkerState.ReturningToCastle);
@@ -274,31 +278,28 @@ namespace TinyTactics.Units
                 return;
             }
 
-            // Phòng trường hợp tài nguyên di chuyển (đàn cừu) rời xa tầm tay
-            float distance = Vector2.Distance(transform.position, targetResource.transform.position);
-            if (distance > interactionRange)
+            unitController.FacePosition(targetResource.transform.position);
+
+            float distance = GetSurfaceDistance(targetResource);
+            if (distance > interactionRange + 0.15f)
             {
                 ChangeState(WorkerState.MovingToResource);
                 return;
             }
 
-            // Đếm ngược thời gian khai thác
             gatherTimer += Time.deltaTime;
             if (gatherTimer >= targetResource.gatherTimePerCycle)
             {
                 gatherTimer = 0f;
 
-                // Chỉ lấy đủ sức chứa của túi
                 int amountToRequest = Mathf.Min(targetResource.amountPerCycle, backpackCapacity - heldAmount);
 
-                if (targetResource.Harvest(amountToRequest, out int harvested))
+                if (targetResource.Harvest(amountToRequest, out int harvested, transform.position))
                 {
                     if (harvested > 0)
                     {
                         heldAmount += harvested;
 
-                        // Phát event một lần cho mỗi chu kỳ
-                        // khai thác tài nguyên thành công.
                         OnAnyResourceHarvested?.Invoke(
                             heldType,
                             transform.position
@@ -312,7 +313,6 @@ namespace TinyTactics.Units
                 }
                 else
                 {
-                    // Tài nguyên hết
                     if (heldAmount > 0)
                         ChangeState(WorkerState.ReturningToCastle);
                     else
@@ -331,11 +331,10 @@ namespace TinyTactics.Units
                     ChangeState(WorkerState.Idle);
                     return;
                 }
-                // Tìm lại đường
-                unitController.MoveTo(targetCastle.GetDropOffPosition());
+                unitController.MoveTo(GetApproachPoint(targetCastle));
             }
 
-            float distance = Vector2.Distance(transform.position, targetCastle.transform.position);
+            float distance = GetSurfaceDistance(targetCastle);
             if (distance <= interactionRange)
             {
                 unitController.Stop();
@@ -347,26 +346,91 @@ namespace TinyTactics.Units
         {
             if (ResourceManager.Instance != null && heldAmount > 0)
             {
-                // Giao nộp đúng vào kho tài nguyên của phe sở hữu nông dân
                 ResourceManager.Instance.AddResource(WorkerFaction, heldType, heldAmount);
                 heldAmount = 0;
             }
 
-            // Ngay lập tức quay lại tài nguyên cũ (nếu còn)
             if (targetResource != null)
             {
                 ChangeState(WorkerState.MovingToResource);
             }
             else
             {
-                // Tìm mỏ/cây cùng loại
                 FindAlternativeResource();
             }
         }
 
+        private float GetSurfaceDistance(Component target)
+        {
+            if (target == null) return float.MaxValue;
+
+            Vector3 closestPoint = GetClosestSurfacePoint(target);
+            return Vector2.Distance(transform.position, closestPoint);
+        }
+
+        private Vector3 GetClosestSurfacePoint(Component target)
+        {
+            Collider2D[] colliders = target.GetComponentsInChildren<Collider2D>(false);
+            Vector3 bestPoint = target.transform.position;
+            float bestDistSqr = float.MaxValue;
+            bool foundSolid = false;
+
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Collider2D col = colliders[i];
+                if (col == null || !col.enabled || col.isTrigger) continue;
+
+                Vector2 pt = col.ClosestPoint(transform.position);
+                float dSqr = ((Vector2)transform.position - pt).sqrMagnitude;
+                if (dSqr < bestDistSqr)
+                {
+                    bestDistSqr = dSqr;
+                    bestPoint = pt;
+                    foundSolid = true;
+                }
+            }
+
+            if (foundSolid)
+                return bestPoint;
+
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                Collider2D col = colliders[i];
+                if (col == null || !col.enabled) continue;
+
+                Vector2 pt = col.ClosestPoint(transform.position);
+                float dSqr = ((Vector2)transform.position - pt).sqrMagnitude;
+                if (dSqr < bestDistSqr)
+                {
+                    bestDistSqr = dSqr;
+                    bestPoint = pt;
+                }
+            }
+
+            return bestPoint;
+        }
+
         /// <summary>
-        /// Quét tìm CastleDepositArea gần nhất thuộc cùng phe trong cảnh.
+        /// Đứng cách mép ngoài của vật cản đúng 0.22f (vừa khít bán kính chân nhân vật) để vung rìu/cuốc chạm sát cây/mỏ.
         /// </summary>
+        private Vector3 GetApproachPoint(Component target)
+        {
+            Vector3 surfacePoint = GetClosestSurfacePoint(target);
+            Vector2 dirFromTarget = (Vector2)transform.position - (Vector2)surfacePoint;
+
+            if (dirFromTarget.sqrMagnitude < 0.0001f)
+            {
+                dirFromTarget = Vector2.down;
+            }
+            else
+            {
+                dirFromTarget.Normalize();
+            }
+
+            float standOffset = Mathf.Min(0.22f, interactionRange * 0.5f);
+            return surfacePoint + (Vector3)(dirFromTarget * standOffset);
+        }
+
         private void FindNearestCastle()
         {
             CastleDepositArea[] castles = FindObjectsOfType<CastleDepositArea>();
@@ -386,7 +450,7 @@ namespace TinyTactics.Units
                         continue;
                 }
 
-                float d = Vector2.Distance(transform.position, c.transform.position);
+                float d = GetSurfaceDistance(c);
                 if (d < nearestDist)
                 {
                     nearestDist = d;
@@ -396,9 +460,6 @@ namespace TinyTactics.Units
             targetCastle = nearest;
         }
 
-        /// <summary>
-        /// Tìm tài nguyên cùng loại ở gần (khi tài nguyên cũ cạn kiệt).
-        /// </summary>
         private void FindAlternativeResource()
         {
             ResourceDeposit[] deposits = FindObjectsOfType<ResourceDeposit>();
@@ -407,9 +468,9 @@ namespace TinyTactics.Units
 
             foreach (var d in deposits)
             {
-                if (d.resourceType == heldType)
+                if (d.resourceType == heldType && d.currentAmount > 0)
                 {
-                    float dist = Vector2.Distance(transform.position, d.transform.position);
+                    float dist = GetSurfaceDistance(d);
                     if (dist <= scanRadius && dist < nearestDist)
                     {
                         nearestDist = dist;
@@ -425,7 +486,6 @@ namespace TinyTactics.Units
             }
             else
             {
-                // Không còn mỏ nào quanh đây
                 ChangeState(WorkerState.Idle);
             }
         }

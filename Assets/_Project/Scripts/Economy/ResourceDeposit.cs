@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using TinyTactics.Pathfinding;
 
@@ -31,11 +30,25 @@ namespace TinyTactics.Economy
         public event System.Action<ResourceDeposit> OnDepleted;
 
         private bool isDepleted;
+        private ResourceInteractionFeedback feedback;
+
+        private void Awake()
+        {
+            feedback = GetComponent<ResourceInteractionFeedback>();
+        }
 
         /// <summary>
-        /// Nông dân gọi hàm này để khai thác tài nguyên.
+        /// Overload giữ tương thích ngược với các script cũ.
         /// </summary>
         public bool Harvest(int requestedAmount, out int harvestedAmount)
+        {
+            return Harvest(requestedAmount, out harvestedAmount, transform.position);
+        }
+
+        /// <summary>
+        /// Nông dân gọi hàm này để khai thác tài nguyên kèm vị trí người khai thác để sinh hiệu ứng va chạm.
+        /// </summary>
+        public bool Harvest(int requestedAmount, out int harvestedAmount, Vector3 harvesterPosition)
         {
             harvestedAmount = 0;
 
@@ -43,8 +56,12 @@ namespace TinyTactics.Economy
                 return false;
 
             harvestedAmount = Mathf.Min(requestedAmount, currentAmount);
-
             currentAmount -= harvestedAmount;
+
+            if (harvestedAmount > 0 && feedback != null)
+            {
+                feedback.PlayHarvestFeedback(harvesterPosition, resourceType);
+            }
 
             if (currentAmount <= 0)
             {
@@ -54,9 +71,6 @@ namespace TinyTactics.Economy
             return true;
         }
 
-        /// <summary>
-        /// Xử lý khi tài nguyên cạn kiệt.
-        /// </summary>
         private void Deplete()
         {
             if (isDepleted)
@@ -64,16 +78,8 @@ namespace TinyTactics.Economy
 
             isDepleted = true;
 
-            // Lấy toàn bộ collider thuộc resource,
-            // bao gồm cả collider ở các object con.
-            Collider2D[] colliders =
-                GetComponentsInChildren<Collider2D>(true);
-
-            Bounds resourceBounds = new Bounds(
-                transform.position,
-                Vector3.zero
-            );
-
+            Collider2D[] colliders = GetComponentsInChildren<Collider2D>(true);
+            Bounds resourceBounds = new Bounds(transform.position, Vector3.zero);
             bool hasBounds = false;
 
             foreach (Collider2D col in colliders)
@@ -81,7 +87,6 @@ namespace TinyTactics.Economy
                 if (col == null)
                     continue;
 
-                // Lưu lại vùng chiếm trước khi tắt collider.
                 if (col.enabled)
                 {
                     if (!hasBounds)
@@ -94,25 +99,17 @@ namespace TinyTactics.Economy
                         resourceBounds.Encapsulate(col.bounds);
                     }
 
-                    // Xóa obstacle vật lý ngay lập tức.
                     col.enabled = false;
                 }
             }
 
-            // Đồng bộ lại Physics và Grid.
             if (hasBounds && PathfindingGrid.Instance != null)
             {
                 Physics2D.SyncTransforms();
-
-                PathfindingGrid.Instance.RefreshObstacleNodes(
-                    resourceBounds
-                );
+                PathfindingGrid.Instance.RefreshObstacleNodes(resourceBounds);
             }
 
-            // Thông báo cho MapResourceManager.
             OnDepleted?.Invoke(this);
-
-            // Xóa resource sau khi cập nhật Grid.
             Destroy(gameObject);
         }
     }

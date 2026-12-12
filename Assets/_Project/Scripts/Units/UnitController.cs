@@ -3,12 +3,15 @@ using UnityEngine;
 using TinyTactics.Pathfinding;
 using TinyTactics.Animation;
 using TinyTactics.Core;
+using TinyTactics.FogOfWar;
+using TinyTactics.Combat;
+using TinyTactics.Factions;
 
 namespace TinyTactics.Units
 {
     /// <summary>
     /// Component điều khiển hành vi di chuyển và né nhau (Separation) của từng đơn vị lính.
-    /// Tích hợp trực tiếp với thuật toán A* Pathfinding và hỗ trợ làm mượt đường đi (Path Smoothing).
+    /// Tự động tính lại đường đi khi Fog of War mở ra làm lộ vật cản mới trên tuyến đường.
     /// </summary>
     [RequireComponent(typeof(CircleCollider2D))]
     public class UnitController : MonoBehaviour, IPoolable
@@ -30,24 +33,22 @@ namespace TinyTactics.Units
         [Tooltip("LayerMask định danh các đơn vị lính đồng minh")]
         [SerializeField] private LayerMask unitLayerMask;
 
-        // Dữ liệu đường đi
         private List<Vector3> currentPath;
         private int currentWaypointIndex = 0;
         private bool isMoving = false;
+        private Vector3 currentDestination;
+        private float lastRepathTime = -1f;
 
-        // Service tìm đường A*
         private Pathfinding.Pathfinding pathfindingService;
 
-        // Component điều khiển hiển thị animation.
         private UnitAnimationController unitAnimation;
-
         private SpriteRenderer spriteRenderer;
+        private HealthSystem healthSystem;
+        private UnitFaction unitFaction;
+        private FactionVisual factionVisual;
 
         public bool IsMoving => isMoving;
 
-        /// <summary>
-        /// Cập nhật tốc độ di chuyển từ UnitDataSO.
-        /// </summary>
         public void SetMoveSpeed(float speed)
         {
             if (speed > 0f)
@@ -56,9 +57,6 @@ namespace TinyTactics.Units
             }
         }
 
-        /// <summary>
-        /// Xoay hướng Sprite về phía mục tiêu khi đứng yên giao tranh.
-        /// </summary>
         public void FacePosition(Vector3 targetPosition)
         {
             if (spriteRenderer == null)
@@ -73,31 +71,60 @@ namespace TinyTactics.Units
 
         private void Awake()
         {
-            // Khởi tạo Pure C# Service Pathfinding
             pathfindingService = new Pathfinding.Pathfinding();
 
             unitAnimation = GetComponent<UnitAnimationController>();
             spriteRenderer = GetComponent<SpriteRenderer>();
+            healthSystem = GetComponent<HealthSystem>();
+            unitFaction = GetComponent<UnitFaction>();
+            factionVisual = GetComponent<FactionVisual>();
         }
 
+        private void OnEnable()
+        {
+            FogOfWarManager.OnFogUpdated += HandleFogUpdated;
+        }
 
+        private void OnDisable()
+        {
+            FogOfWarManager.OnFogUpdated -= HandleFogUpdated;
+        }
 
         private void Update()
         {
-            // Xử lý di chuyển và cập nhật trạng thái isMoving.
             HandleMovement();
 
-            // Đồng bộ animation sau khi xử lý di chuyển.
             if (unitAnimation != null)
             {
                 unitAnimation.SetMoving(isMoving);
             }
         }
 
-        /// <summary>
-        /// Nhận lệnh di chuyển từ RTSUnitManager, yêu cầu đường đi A* và làm mượt Waypoint.
-        /// </summary>
-        /// <param name="destination">Điểm đích phân bổ trong đội hình</param>
+        private bool ShouldRespectFogOfWar()
+        {
+            FogOfWarManager fogManager = FogOfWarManager.Instance;
+            if (fogManager == null || !fogManager.IsInitialized)
+            {
+                return false;
+            }
+
+            Faction selfFaction = Faction.Blue;
+            if (unitFaction != null)
+            {
+                selfFaction = unitFaction.TeamFaction;
+            }
+            else if (healthSystem != null)
+            {
+                selfFaction = healthSystem.TeamFaction;
+            }
+            else if (factionVisual != null && !string.IsNullOrWhiteSpace(factionVisual.FactionId))
+            {
+                selfFaction = FactionUtility.FromString(factionVisual.FactionId);
+            }
+
+            return selfFaction == fogManager.LocalPlayerFaction;
+        }
+
         public void MoveTo(Vector3 destination)
         {
             if (pathfindingService == null)
@@ -105,39 +132,93 @@ namespace TinyTactics.Units
                 pathfindingService = new Pathfinding.Pathfinding();
             }
 
-            // 1. Tìm đường đi thô qua A*
-            List<Vector3> rawPath = pathfindingService.FindPath(transform.position, destination);
+            currentDestination = destination;
+            bool respectFog = ShouldRespectFogOfWar();
+
+            List<Vector3> rawPath = pathfindingService.FindPath(transform.position, destination, respectFog);
 
             if (rawPath != null && rawPath.Count > 0)
             {
-                // 2. Kiểm tra ô tại tọa độ destination có thực sự đi được hay không
-                PathNode destNode = PathfindingGrid.Instance != null
-                    ? PathfindingGrid.Instance.GetNodeFromWorldPosition(destination)
+                PathfindingGrid grid = PathfindingGrid.Instance;
+                Vector3 clampedDestination = grid != null ? grid.ClampToGridWorldPosition(destination) : destination;
+
+                PathNode destNode = grid != null
+                    ? grid.GetNodeFromWorldPosition(clampedDestination)
                     : null;
 
-                // Chỉ gán đè destination nếu ô đó thực sự đi được (isWalkable == true)
-                // Nếu destination là vật cản, giữ nguyên rawPath[rawPath.Count - 1] (là tâm ô trống gần nhất do A* tìm)
-                if (destNode != null && destNode.isWalkable)
+                if (destNode != null &&
+                    grid.IsNodeWalkableWithFog(destNode, respectFog) &&
+                    Vector2.Distance(rawPath[rawPath.Count - 1], clampedDestination) <= grid.CellSize * 1.5f)
                 {
-                    rawPath[rawPath.Count - 1] = new Vector3(destination.x, destination.y, transform.position.z);
+                    rawPath[rawPath.Count - 1] = new Vector3(clampedDestination.x, clampedDestination.y, transform.position.z);
                 }
 
-                // 3. Lược bỏ các node thừa trên cùng đường thẳng
                 currentPath = SmoothPath(rawPath);
                 currentWaypointIndex = 0;
                 isMoving = true;
             }
             else
             {
-                // Không tìm thấy đường tới đích (bị chặn hoặc ngoài map)
-                isMoving = false;
-                currentPath = null;
+                Stop();
             }
         }
 
-        /// <summary>
-        /// Lược bỏ các waypoint dư thừa thẳng hàng bằng phép kiểm tra Vector2.Dot giữa 2 vector chỉ hướng.
-        /// </summary>
+        private void HandleFogUpdated()
+        {
+            if (!isMoving || currentPath == null || currentWaypointIndex >= currentPath.Count)
+            {
+                return;
+            }
+
+            if (!ShouldRespectFogOfWar())
+            {
+                return;
+            }
+
+            if (Time.time - lastRepathTime < 0.15f)
+            {
+                return;
+            }
+
+            PathfindingGrid grid = PathfindingGrid.Instance;
+            FogOfWarManager fogManager = FogOfWarManager.Instance;
+            if (grid == null || fogManager == null || !fogManager.IsInitialized)
+            {
+                return;
+            }
+
+            float stepDistance = Mathf.Max(0.1f, grid.CellSize * 0.5f);
+            Vector3 segmentStart = transform.position;
+
+            for (int i = currentWaypointIndex; i < currentPath.Count; i++)
+            {
+                Vector3 segmentEnd = currentPath[i];
+                float segmentLength = Vector2.Distance(segmentStart, segmentEnd);
+                int steps = Mathf.Max(1, Mathf.CeilToInt(segmentLength / stepDistance));
+
+                for (int s = 1; s <= steps; s++)
+                {
+                    float t = (float)s / steps;
+                    Vector3 samplePoint = Vector3.Lerp(segmentStart, segmentEnd, t);
+
+                    if (!fogManager.IsPositionExplored(samplePoint))
+                    {
+                        continue;
+                    }
+
+                    PathNode node = grid.GetNodeFromWorldPosition(samplePoint);
+                    if (node != null && !node.isWalkable)
+                    {
+                        lastRepathTime = Time.time;
+                        MoveTo(currentDestination);
+                        return;
+                    }
+                }
+
+                segmentStart = segmentEnd;
+            }
+        }
+
         private List<Vector3> SmoothPath(List<Vector3> path)
         {
             if (path == null || path.Count <= 2)
@@ -153,21 +234,16 @@ namespace TinyTactics.Units
                 Vector2 dirPrev = ((Vector2)(path[i] - smoothed[smoothed.Count - 1])).normalized;
                 Vector2 dirNext = ((Vector2)(path[i + 1] - path[i])).normalized;
 
-                // Nếu góc giữa 2 vector gần như thẳng hàng (Dot product ~ 1.0f) thì bỏ qua node ở giữa
                 if (Vector2.Dot(dirPrev, dirNext) < 0.999f)
                 {
                     smoothed.Add(path[i]);
                 }
             }
 
-            // Luôn giữ lại điểm đích cuối cùng
             smoothed.Add(path[path.Count - 1]);
             return smoothed;
         }
 
-        /// <summary>
-        /// Điều khiển di chuyển tuần tự qua các Waypoint, kết hợp lực tách nhau (Separation Force).
-        /// </summary>
         private void HandleMovement()
         {
             if (!isMoving || currentPath == null || currentWaypointIndex >= currentPath.Count)
@@ -177,9 +253,8 @@ namespace TinyTactics.Units
             }
 
             Vector3 targetWaypoint = currentPath[currentWaypointIndex];
-            targetWaypoint.z = transform.position.z; // Giữ nguyên độ sâu Z 2D
+            targetWaypoint.z = transform.position.z;
 
-            // Kiểm tra nếu đã chạm mốc Waypoint hiện tại
             float distanceToWaypoint = Vector2.Distance(transform.position, targetWaypoint);
             if (distanceToWaypoint <= waypointTolerance)
             {
@@ -194,28 +269,61 @@ namespace TinyTactics.Units
                 targetWaypoint.z = transform.position.z;
             }
 
-            // Hướng di chuyển chính về phía Waypoint
             Vector3 dirTowardsWaypoint = (targetWaypoint - transform.position).normalized;
-
-            // Tính toán lực đẩy tránh đè nhau với các lính xung quanh
             Vector3 separationForce = CalculateSeparation();
-
-            // Tổng hợp vector di chuyển
             Vector3 movementVector = dirTowardsWaypoint * moveSpeed + separationForce;
+            Vector3 deltaMove = movementVector * Time.deltaTime;
 
-            // Cập nhật vị trí đơn vị
-            transform.position += movementVector * Time.deltaTime;
+            transform.position = ResolveWalkableStep(transform.position, deltaMove);
 
-            // Cập nhật hướng nhìn khi di chuyển.
-            if (Mathf.Abs(movementVector.x) > 0.01f)
+            if (spriteRenderer != null && Mathf.Abs(movementVector.x) > 0.01f)
             {
-                spriteRenderer.flipX = movementVector.x < 0;
+                spriteRenderer.flipX = movementVector.x < 0f;
             }
         }
 
-        /// <summary>
-        /// Tính toán lực đẩy tách nhau (Separation Force) từ các đồng minh lân cận để tránh đè lấn lính.
-        /// </summary>
+        private Vector3 ResolveWalkableStep(Vector3 currentPos, Vector3 deltaMove)
+        {
+            PathfindingGrid grid = PathfindingGrid.Instance;
+            FogOfWarManager fogManager = FogOfWarManager.Instance;
+
+            if (grid == null || fogManager == null || !fogManager.IsInitialized || !ShouldRespectFogOfWar())
+            {
+                return currentPos + deltaMove;
+            }
+
+            Vector3 candidate = currentPos + deltaMove;
+            if (IsStepWalkable(grid, fogManager, candidate))
+            {
+                return candidate;
+            }
+
+            Vector3 candidateX = new Vector3(currentPos.x + deltaMove.x, currentPos.y, currentPos.z);
+            if (IsStepWalkable(grid, fogManager, candidateX))
+            {
+                return candidateX;
+            }
+
+            Vector3 candidateY = new Vector3(currentPos.x, currentPos.y + deltaMove.y, currentPos.z);
+            if (IsStepWalkable(grid, fogManager, candidateY))
+            {
+                return candidateY;
+            }
+
+            return currentPos;
+        }
+
+        private bool IsStepWalkable(PathfindingGrid grid, FogOfWarManager fogManager, Vector3 worldPos)
+        {
+            if (!fogManager.IsPositionExplored(worldPos))
+            {
+                return true;
+            }
+
+            PathNode node = grid.GetNodeFromWorldPosition(worldPos);
+            return node != null && node.isWalkable;
+        }
+
         private Vector3 CalculateSeparation()
         {
             Collider2D[] colliders = Physics2D.OverlapCircleAll(transform.position, separationRadius, unitLayerMask);
@@ -229,7 +337,6 @@ namespace TinyTactics.Units
 
             foreach (Collider2D col in colliders)
             {
-                // Bỏ qua chính bản thân đơn vị
                 if (col.gameObject == gameObject)
                 {
                     continue;
@@ -240,14 +347,12 @@ namespace TinyTactics.Units
 
                 if (distance < separationRadius && distance > 0.001f)
                 {
-                    // Lực đẩy tỷ lệ nghịch với khoảng cách (càng gần nhau lực đẩy càng mạnh)
                     float factor = (separationRadius - distance) / separationRadius;
                     totalPushForce += diff.normalized * factor;
                     neighborCount++;
                 }
                 else if (distance <= 0.001f)
                 {
-                    // Nếu 2 lính đứng trùng khít tọa độ, sinh lực đẩy ngẫu nhiên để tách ra
                     totalPushForce += Random.insideUnitCircle.normalized;
                     neighborCount++;
                 }
@@ -262,25 +367,18 @@ namespace TinyTactics.Units
             return Vector3.zero;
         }
 
-        /// <summary>
-        /// Dừng di chuyển ngay lập tức.
-        /// </summary>
         public void Stop()
         {
             isMoving = false;
             currentPath = null;
             currentWaypointIndex = 0;
 
-            // Dừng animation di chuyển ngay lập tức.
             if (unitAnimation != null)
             {
                 unitAnimation.SetMoving(false);
             }
         }
 
-        /// <summary>
-        /// Alias chuẩn hóa để UnitCombatController dừng quân khi vào tầm đánh.
-        /// </summary>
         public void StopMovement()
         {
             Stop();
@@ -302,16 +400,11 @@ namespace TinyTactics.Units
             Stop();
         }
 
-        /// <summary>
-        /// Hiển thị trực quan bán kính Separation và đường đi trên Scene View khi chọn Unit.
-        /// </summary>
         private void OnDrawGizmosSelected()
         {
-            // Vẽ bán kính lực tách nhau (màu vàng)
             Gizmos.color = Color.yellow;
             Gizmos.DrawWireSphere(transform.position, separationRadius);
 
-            // Vẽ đường đi hiện tại của unit (màu xanh lá)
             if (currentPath != null && currentPath.Count > 0)
             {
                 Gizmos.color = Color.green;
