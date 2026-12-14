@@ -197,7 +197,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   backpackCapacity: 10
-  interactionRange: 2
+  interactionRange: 1.5
   scanRadius: 15
   currentState: 0
   heldType: 0
