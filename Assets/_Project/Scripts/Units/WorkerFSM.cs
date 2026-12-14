@@ -294,7 +294,7 @@ namespace TinyTactics.Units
 
                 int amountToRequest = Mathf.Min(targetResource.amountPerCycle, backpackCapacity - heldAmount);
 
-                if (targetResource.Harvest(amountToRequest, out int harvested, transform.position))
+                if (targetResource.Harvest(amountToRequest, out int harvested))
                 {
                     if (harvested > 0)
                     {

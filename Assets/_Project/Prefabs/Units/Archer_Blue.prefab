@@ -261,7 +261,7 @@ MonoBehaviour:
   _chaseRepathInterval: 0.25
   _targetLayerMask:
     serializedVersion: 2
-    m_Bits: 0
+    m_Bits: 2432
   _isRanged: 1
   _projectilePrefab: {fileID: 6139755648236749097, guid: d9d3a821be4e38f44a9c0623ff82a159, type: 3}
   _firePoint: {fileID: 0}

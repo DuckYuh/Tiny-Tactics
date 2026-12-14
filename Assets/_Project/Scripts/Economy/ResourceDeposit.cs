@@ -30,25 +30,11 @@ namespace TinyTactics.Economy
         public event System.Action<ResourceDeposit> OnDepleted;
 
         private bool isDepleted;
-        private ResourceInteractionFeedback feedback;
-
-        private void Awake()
-        {
-            feedback = GetComponent<ResourceInteractionFeedback>();
-        }
 
         /// <summary>
-        /// Overload giữ tương thích ngược với các script cũ.
+        /// Nông dân gọi hàm này để khai thác tài nguyên.
         /// </summary>
         public bool Harvest(int requestedAmount, out int harvestedAmount)
-        {
-            return Harvest(requestedAmount, out harvestedAmount, transform.position);
-        }
-
-        /// <summary>
-        /// Nông dân gọi hàm này để khai thác tài nguyên kèm vị trí người khai thác để sinh hiệu ứng va chạm.
-        /// </summary>
-        public bool Harvest(int requestedAmount, out int harvestedAmount, Vector3 harvesterPosition)
         {
             harvestedAmount = 0;
 
@@ -57,11 +43,6 @@ namespace TinyTactics.Economy
 
             harvestedAmount = Mathf.Min(requestedAmount, currentAmount);
             currentAmount -= harvestedAmount;
-
-            if (harvestedAmount > 0 && feedback != null)
-            {
-                feedback.PlayHarvestFeedback(harvesterPosition, resourceType);
-            }
 
             if (currentAmount <= 0)
             {
